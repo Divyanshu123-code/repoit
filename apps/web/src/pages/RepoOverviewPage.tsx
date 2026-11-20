@@ -20,6 +20,188 @@ const STAGES = [
   { id: "completed", label: "Ready", desc: "Indexed & analyzed" },
 ];
 
+// ---------------------------------------------------------------------------
+// Zero-dependency Lightweight Markdown Renderer
+// ---------------------------------------------------------------------------
+
+function renderInlineStyles(text: string): React.ReactNode {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[a-zA-Z0-9_\-\./]+:\d+(?:-\d+)?\])/g);
+
+  return parts.map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return (
+        <strong key={i} style={{ color: "#0f172a" }}>
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`")) {
+      return (
+        <code
+          key={i}
+          style={{
+            backgroundColor: "#f1f5f9",
+            color: "#0f172a",
+            padding: "0.15rem 0.35rem",
+            borderRadius: "4px",
+            fontSize: "0.85em",
+            fontFamily: "ui-monospace, monospace",
+            border: "1px solid #e2e8f0",
+          }}
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return part;
+  });
+}
+
+const MarkdownContent: React.FC<{ content: string }> = ({ content }) => {
+  const lines = content.split("\n");
+  const renderedElements: React.ReactNode[] = [];
+
+  let inCodeBlock = false;
+  let codeBlockLines: string[] = [];
+
+  lines.forEach((line, index) => {
+    if (line.trim().startsWith("```")) {
+      if (inCodeBlock) {
+        renderedElements.push(
+          <div
+            key={`code-${index}`}
+            style={{
+              backgroundColor: "#0f172a",
+              color: "#e2e8f0",
+              borderRadius: "6px",
+              padding: "0.75rem 1rem",
+              margin: "0.5rem 0",
+              fontFamily: "ui-monospace, monospace",
+              fontSize: "0.85rem",
+              overflowX: "auto",
+            }}
+          >
+            <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+              {codeBlockLines.join("\n")}
+            </pre>
+          </div>
+        );
+        codeBlockLines = [];
+        inCodeBlock = false;
+      } else {
+        inCodeBlock = true;
+        codeBlockLines = [];
+      }
+      return;
+    }
+
+    if (inCodeBlock) {
+      codeBlockLines.push(line);
+      return;
+    }
+
+    if (line.startsWith("### ")) {
+      renderedElements.push(
+        <h4
+          key={index}
+          style={{
+            fontSize: "1rem",
+            fontWeight: 700,
+            margin: "0.75rem 0 0.35rem",
+            color: "#0f172a",
+          }}
+        >
+          {renderInlineStyles(line.slice(4))}
+        </h4>
+      );
+      return;
+    }
+
+    if (line.startsWith("## ")) {
+      renderedElements.push(
+        <h3
+          key={index}
+          style={{
+            fontSize: "1.1rem",
+            fontWeight: 700,
+            margin: "0.9rem 0 0.4rem",
+            color: "#0f172a",
+          }}
+        >
+          {renderInlineStyles(line.slice(3))}
+        </h3>
+      );
+      return;
+    }
+
+    if (line.trim().startsWith("- ") || line.trim().startsWith("* ")) {
+      renderedElements.push(
+        <div
+          key={index}
+          style={{
+            display: "flex",
+            alignItems: "flex-start",
+            gap: "0.5rem",
+            margin: "0.25rem 0",
+            fontSize: "0.92rem",
+            lineHeight: 1.55,
+            color: "#334155",
+          }}
+        >
+          <span style={{ color: "#2563eb", fontWeight: "bold" }}>•</span>
+          <div>{renderInlineStyles(line.trim().slice(2))}</div>
+        </div>
+      );
+      return;
+    }
+
+    const numMatch = line.trim().match(/^(\d+)\.\s+(.*)$/);
+    if (numMatch) {
+      renderedElements.push(
+        <div
+          key={index}
+          style={{
+            display: "flex",
+            alignItems: "flex-start",
+            gap: "0.5rem",
+            margin: "0.25rem 0",
+            fontSize: "0.92rem",
+            lineHeight: 1.55,
+            color: "#334155",
+          }}
+        >
+          <span style={{ color: "#2563eb", fontWeight: 700, minWidth: "1.2rem" }}>
+            {numMatch[1]}.
+          </span>
+          <div>{renderInlineStyles(numMatch[2])}</div>
+        </div>
+      );
+      return;
+    }
+
+    if (!line.trim()) {
+      renderedElements.push(<div key={index} style={{ height: "0.35rem" }} />);
+      return;
+    }
+
+    renderedElements.push(
+      <p
+        key={index}
+        style={{
+          margin: "0.35rem 0",
+          fontSize: "0.93rem",
+          lineHeight: 1.6,
+          color: "#334155",
+        }}
+      >
+        {renderInlineStyles(line)}
+      </p>
+    );
+  });
+
+  return <div>{renderedElements}</div>;
+};
+
 export const RepoOverviewPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const repoId = id || "";
@@ -1078,9 +1260,7 @@ export const RepoOverviewPage: React.FC = () => {
                             source: llm_generated
                           </span>
                         </div>
-                        <p style={{ margin: 0, fontSize: "0.95rem", lineHeight: 1.65, color: "#334155" }}>
-                          {fileDetail.purpose_explanation}
-                        </p>
+                        <MarkdownContent content={fileDetail.purpose_explanation} />
                       </div>
 
                       {/* Architectural Role Info Card */}
@@ -1140,9 +1320,7 @@ export const RepoOverviewPage: React.FC = () => {
                             source: llm_generated
                           </span>
                         </div>
-                        <p style={{ margin: 0, fontSize: "0.95rem", lineHeight: 1.65, color: "#334155" }}>
-                          {fileDetail.data_explanation}
-                        </p>
+                        <MarkdownContent content={fileDetail.data_explanation} />
                       </div>
 
                       {/* File Metrics Card */}

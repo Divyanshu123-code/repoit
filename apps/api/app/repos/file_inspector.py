@@ -7,6 +7,8 @@ Enforces:
 
 from __future__ import annotations
 
+import json
+import logging
 import re
 import uuid
 from typing import Any
@@ -14,10 +16,16 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.providers.factory import get_llm_provider
+from app.graph.models import DependencyEdge
 from app.indexing.models import CodeChunkRecord
 from app.ml.models import MLPrediction
 from app.repos.models import Repository, RepositoryScan
 from app.static.models import StaticFinding
+
+logger = logging.getLogger("repopilot.repos.file_inspector")
+
+_EXPLANATION_CACHE: dict[str, tuple[str, str]] = {}
 
 
 class FileDetailResult:
@@ -54,6 +62,73 @@ class FileDetailResult:
         self.fix_suggestions = fix_suggestions
         self.risk_prediction = risk_prediction
         self.source = source
+
+
+async def _generate_llm_explanations(
+    repo_name: str,
+    file_path: str,
+    content: str,
+    incoming_callers: list[str],
+    outgoing_deps: list[str],
+) -> tuple[str, str] | None:
+    """Use active LLM provider (Gemini) to generate deep, repository-specific file explanations."""
+    cache_key = f"{repo_name}:{file_path}:{len(content)}:{hash(content)}"
+    if cache_key in _EXPLANATION_CACHE:
+        return _EXPLANATION_CACHE[cache_key]
+
+    try:
+        llm = get_llm_provider()
+        if type(llm).__name__ == "FakeLLMProvider":
+            return None
+
+        callers_str = (
+            ", ".join(incoming_callers) if incoming_callers else "Leaf module (no inbound callers)"
+        )
+        deps_str = ", ".join(outgoing_deps) if outgoing_deps else "None (independent module)"
+
+        prompt = (
+            f"You are a Principal Software Engineer explaining this codebase file to a developer.\n"
+            f"Repository: {repo_name}\n"
+            f"File Path: {file_path}\n"
+            f"Inbound Dependents (modules that import this): {callers_str}\n"
+            f"Outbound Dependencies (modules this file imports): {deps_str}\n\n"
+            f"Source Code:\n"
+            f"```python\n"
+            f"{content[:7000]}\n"
+            f"```\n\n"
+            "Provide two comprehensive, deeply accurate sections in JSON format:\n"
+            "{\n"
+            f'  "purpose_explanation": "Detailed, specific explanation answering: (1) Exactly what this file is made for in {repo_name} and why it was created; (2) Its exact architectural role; (3) How other files in this repo use or import it; (4) How a developer should work with or modify this file.",\n'
+            f'  "data_explanation": "Concrete, granular breakdown of the actual classes, functions, schemas, database models, constants, or variables defined in this code, explaining their specific values, parameters, and roles."\n'
+            "}\n"
+            "Return ONLY the valid raw JSON object, without backticks or markdown fences."
+        )
+
+        response = await llm.generate_completion(
+            [{"role": "user", "content": prompt}], temperature=0.1
+        )
+        clean = response.strip()
+        if clean.startswith("```"):
+            clean = clean.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+        if clean.startswith("json"):
+            clean = clean[4:].strip()
+
+        data = json.loads(clean)
+        purpose = str(data.get("purpose_explanation", "")).strip()
+        data_exp = str(data.get("data_explanation", "")).strip()
+
+        if purpose and data_exp:
+            result = (purpose, data_exp)
+            _EXPLANATION_CACHE[cache_key] = result
+            return result
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "LLM explanation generation failed for %s (%s). Falling back to local synthesizer.",
+            file_path,
+            exc,
+        )
+
+    return None
 
 
 def _generate_purpose_explanation(file_path: str, content: str) -> str:
@@ -152,9 +227,17 @@ def _generate_data_explanation(content: str) -> str:
                 f"- `def {fn_name}({param_str})`: Implements specific business logic or route handling."
             )
 
-    if not classes and not functions:
+    # Extract top-level constants / variables (e.g. DATABASE_URL = ...)
+    constants = re.findall(r"^([A-Z0-9_]{3,})\s*=\s*(.+)$", content, re.MULTILINE)
+    if constants:
+        lines.append("\n**Key Configuration Constants & Variables:**")
+        for const_name, const_val in constants[:8]:
+            clean_val = const_val.split("#")[0].strip()[:60]
+            lines.append(f"- `{const_name}`: `{clean_val}`")
+
+    if not classes and not functions and not constants:
         lines.append(
-            "This module primarily declares module-level constants, configuration variables, and initialization routines."
+            "This module contains utility declarations and initialization routines supporting application startup."
         )
 
     return "\n".join(lines)
@@ -335,9 +418,42 @@ async def inspect_file_detail(
     mi_score = metric_item.get("maintainability_index", 80.0) if metric_item else 80.0
     functions_count = metric_item.get("functions_count", 0) if metric_item else 0
 
-    # 6. Generate explanations and fix recommendations
-    purpose_exp = _generate_purpose_explanation(file_path, content)
-    data_exp = _generate_data_explanation(content)
+    # Fetch repository for repo name
+    repo_stmt = select(Repository).where(Repository.id == repository_id)
+    repo_res = await session.execute(repo_stmt)
+    repo = repo_res.scalar_one_or_none()
+    repo_name = repo.full_name if repo else "Repository"
+
+    # Query dependency coupling
+    in_stmt = select(DependencyEdge.source_file).where(
+        DependencyEdge.repository_id == repository_id,
+        DependencyEdge.target_module == file_path,
+    )
+    in_res = await session.execute(in_stmt)
+    incoming_callers = [str(r[0]) for r in in_res.all()]
+
+    out_stmt = select(DependencyEdge.target_module).where(
+        DependencyEdge.repository_id == repository_id,
+        DependencyEdge.source_file == file_path,
+    )
+    out_res = await session.execute(out_stmt)
+    outgoing_deps = [str(r[0]) for r in out_res.all()]
+
+    # 6. Generate deep LLM explanations or use local synthesizer fallback
+    llm_explanations = await _generate_llm_explanations(
+        repo_name=repo_name,
+        file_path=file_path,
+        content=content,
+        incoming_callers=incoming_callers,
+        outgoing_deps=outgoing_deps,
+    )
+
+    if llm_explanations:
+        purpose_exp, data_exp = llm_explanations
+    else:
+        purpose_exp = _generate_purpose_explanation(file_path, content)
+        data_exp = _generate_data_explanation(content)
+
     fix_suggestions = _generate_fix_suggestions(findings, prediction)
 
     findings_data = [
