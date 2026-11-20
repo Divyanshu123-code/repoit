@@ -64,3 +64,24 @@ class ErrorResponse(BaseModel):
     """Standardized error envelope matching DATA_MODEL_AND_API conventions."""
 
     error: ErrorDetail
+
+
+class FileDetailResponse(BaseModel):
+    """Detailed file inspection analysis, code content, explanations, and fix suggestions."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    file_path: str
+    repository_id: uuid.UUID
+    content: str
+    loc: int
+    sloc: int
+    complexity: int
+    maintainability_index: float
+    functions_count: int
+    purpose_explanation: str
+    data_explanation: str
+    findings: list[dict[str, Any]] = Field(default_factory=list)
+    fix_suggestions: list[dict[str, Any]] = Field(default_factory=list)
+    risk_prediction: dict[str, Any] | None = None
+    source: str = "static"

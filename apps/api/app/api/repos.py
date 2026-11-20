@@ -5,11 +5,12 @@ import logging
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db_session, get_session_factory
+from app.repos.file_inspector import inspect_file_detail
 from app.repos.scan_service import (
     get_latest_scan_for_repo,
     list_scans_for_repo,
@@ -17,6 +18,7 @@ from app.repos.scan_service import (
 )
 from app.repos.schemas import (
     ErrorResponse,
+    FileDetailResponse,
     RepoRegisterRequest,
     RepoResponse,
     ScanResponse,
@@ -244,3 +246,44 @@ async def get_all_scans(
         )
     scans = await list_scans_for_repo(session, repo_id)
     return [ScanResponse.model_validate(s) for s in scans]
+
+
+@router.get(
+    "/{repo_id}/file-detail",
+    response_model=FileDetailResponse,
+    summary="Get complete file code, purpose explanation, bugs, and fix suggestions",
+)
+async def get_file_detail(
+    repo_id: uuid.UUID,
+    file_path: str = Query(..., description="Relative repository file path"),
+    session: DatabaseSession = None,  # type: ignore[assignment]
+) -> FileDetailResponse:
+    """Inspect a single file, explaining what it is made for, its data structures, bugs, and fix suggestions."""
+    repo = await get_repository_by_id(session, str(repo_id))
+    if not repo:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "error": {
+                    "code": "REPOSITORY_NOT_FOUND",
+                    "message": f"Repository '{repo_id}' not found.",
+                }
+            },
+        )
+    result = await inspect_file_detail(session, repo_id, file_path)
+    return FileDetailResponse(
+        file_path=result.file_path,
+        repository_id=result.repository_id,
+        content=result.content,
+        loc=result.loc,
+        sloc=result.sloc,
+        complexity=result.complexity,
+        maintainability_index=result.maintainability_index,
+        functions_count=result.functions_count,
+        purpose_explanation=result.purpose_explanation,
+        data_explanation=result.data_explanation,
+        findings=result.findings,
+        fix_suggestions=result.fix_suggestions,
+        risk_prediction=result.risk_prediction,
+        source=result.source,
+    )

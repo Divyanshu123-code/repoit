@@ -588,3 +588,70 @@ export async function deleteChatSession(
   return response.json() as Promise<{ status: string; session_id: string }>;
 }
 
+// ---------------------------------------------------------------------------
+// File Inspection & Explanation API
+// ---------------------------------------------------------------------------
+
+export interface FileFindingItem {
+  id: string;
+  rule: string;
+  category: string;
+  severity: string;
+  message: string;
+  line_start: number;
+  line_end: number;
+  fix_available: boolean;
+}
+
+export interface FileFixSuggestionItem {
+  rule: string;
+  line: number;
+  severity: string;
+  message: string;
+  title: string;
+  description: string;
+  recommended_code?: string;
+}
+
+export interface FileDetailResponse {
+  file_path: string;
+  repository_id: string;
+  content: string;
+  loc: number;
+  sloc: number;
+  complexity: number;
+  maintainability_index: number;
+  functions_count: number;
+  purpose_explanation: string;
+  data_explanation: string;
+  findings: FileFindingItem[];
+  fix_suggestions: FileFixSuggestionItem[];
+  risk_prediction?: {
+    risk_probability: number;
+    risk_band: string;
+    model_version: string;
+    top_features: any[];
+    source: string;
+  } | null;
+  source: string;
+}
+
+export async function fetchFileDetail(
+  repoId: string,
+  filePath: string
+): Promise<FileDetailResponse> {
+  const url = `${API_BASE_URL}/repositories/${repoId}/file-detail?file_path=${encodeURIComponent(
+    filePath
+  )}`;
+  const response = await fetch(url);
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(
+      err.detail?.error?.message ||
+        err.detail ||
+        `Failed to fetch file detail (HTTP ${response.status})`
+    );
+  }
+  return response.json() as Promise<FileDetailResponse>;
+}
+
