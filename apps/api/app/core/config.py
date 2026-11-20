@@ -33,8 +33,10 @@ class Settings(BaseSettings):
 
     # AI / Embedding configuration (P2-02, P2-05)
     EMBEDDING_PROVIDER: str = "fake"  # 'fake' | 'openai'
-    LLM_PROVIDER: str = "fake"  # 'fake' | 'openai'
+    LLM_PROVIDER: str = "fake"  # 'fake' | 'openai' | 'gemini'
     OPENAI_API_KEY: str | None = None
+    GEMINI_API_KEY: str | None = None
+    GEMINI_MODEL: str = "gemini-3.1-flash-lite"
     EMBEDDING_MODEL: str = "text-embedding-3-small"
     EMBEDDING_DIMENSION: int = 1536
     LLM_MODEL: str = "gpt-4o-mini"

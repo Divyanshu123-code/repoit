@@ -3,6 +3,7 @@
 from app.ai.providers.base import EmbeddingProvider, LLMProvider
 from app.ai.providers.fake import FakeEmbeddingProvider
 from app.ai.providers.fake_llm import FakeLLMProvider
+from app.ai.providers.gemini_llm import GeminiLLMProvider
 from app.ai.providers.openai import OpenAIEmbeddingProvider
 from app.ai.providers.openai_llm import OpenAILLMProvider
 from app.core.config import Settings, get_settings
@@ -58,11 +59,21 @@ def get_llm_provider(
             base_url=app_settings.OPENAI_BASE_URL,
         )
 
+    if selected_type == "gemini":
+        if not app_settings.GEMINI_API_KEY:
+            raise ValueError(
+                "GEMINI_API_KEY environment variable is required when using the 'gemini' LLM provider."
+            )
+        return GeminiLLMProvider(
+            api_key=app_settings.GEMINI_API_KEY,
+            model_name=app_settings.GEMINI_MODEL,
+        )
+
     if selected_type == "fake":
         return FakeLLMProvider(
             model_name=app_settings.LLM_MODEL,
         )
 
     raise ValueError(
-        f"Unsupported LLM provider: '{selected_type}'. Supported providers are: 'fake', 'openai'."
+        f"Unsupported LLM provider: '{selected_type}'. Supported providers are: 'fake', 'openai', 'gemini'."
     )
