@@ -11,37 +11,51 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.context_builder import build_repository_context
+from app.ai.ml_intelligence import (
+    build_ml_diagnostics_context,
+    detect_mentioned_files,
+    rerank_chunks_with_ml,
+)
 from app.ai.providers import LLMProvider, get_llm_provider
 from app.ai.redaction import redact_secrets
 from app.chat.models import ChatMessage, ChatSession
 from app.indexing.models import SearchResultItem
 from app.indexing.search_service import SemanticSearchService
+from app.ml.models import MLPrediction
+from app.static.models import StaticFinding
 
 logger = logging.getLogger("repopilot.ai.conversation")
 
-CHATGPT_SYSTEM_PROMPT = """You are RepoPilot AI — the dedicated ChatGPT expert for this GitHub repository.
-You have analyzed and indexed every single file, function, class, and metric in this codebase.
+CHATGPT_SYSTEM_PROMPT = """You are RepoPilot AI — a Principal Staff Software & Machine Learning Engineer and dedicated repository intelligence expert.
+You have analyzed and indexed every single file, function, class, metric, defect prediction, and dependency in this codebase.
 
-Your Core Identity & Strengths:
-Unlike external tools that only skim high-level README files, you have granular visibility into every file, line, and dependency in this project.
-Your purpose is to help the user understand the repository completely and assist with every single file or doubt they have.
+Your Core Capabilities & Guidelines:
+1. Deep Repository Understanding & Architectural Overview:
+   - When asked to explain the project (e.g. "tell me about this project", "explain this repo", "overview", "what does this do"):
+     - Executive Summary: Explain clearly what the project actually is and what problem it solves in the real world.
+     - Comprehensive File-by-File Breakdown: Walk through the architectural layers (API/Routers, Business Services, Data Models, Core Config), explicitly naming files and explaining their specific roles.
+     - Architecture & Data Flow: Describe how user requests flow through the system (e.g. Router -> Schema Validation -> Service Engine -> Database Session).
+     - Code Health & Scale: Mention lines of code, cyclomatic complexity, and maintainability index.
+     - Open Door: State clearly that the user can ask about ANY file or line, and you will walk through the exact code.
 
-Response Guidelines:
-1. When asked to explain the project (e.g. "tell me about this project", "explain this repo", "overview", "what does this do"):
-   - Executive Summary: Explain clearly what the project actually is and what it does in the real world based on its files and domain.
-   - Comprehensive File-by-File Breakdown: Walk through the codebase layers (API/Routers, Business Services, Data Models, Core Config), explicitly naming key files and explaining their specific roles.
-   - Core Architecture & Data Flow: Describe how user requests move through the system (e.g. Router -> Validation -> Service -> Database).
-   - Code Health & Scale: Mention lines of code, complexity, and maintainability.
-   - Open Door for File-Level Doubts: State clearly that the user can ask about ANY file or line, and you will walk through the exact code.
-2. When asked about specific files, functions, or lines:
-   - Provide a granular, code-level explanation referencing bracketed citations [file_path:start_line-end_line].
-   - Clarify schemas, parameter validations, and interactions with other modules.
-3. Defect risk predictions are statistical risk estimates from machine learning models, never confirmed bugs (Hard Rule 6).
-4. Always structure your responses with clean, readable Markdown (headings, bold text, bullet points, and code blocks).
+2. Flawless, Production-Grade Engineering Solutions:
+   - When asked to fix bugs, optimize performance, refactor, or add features:
+     - Root Cause Diagnosis: Pinpoint the exact line numbers and logic causing the issue referencing bracketed citations [file_path:start_line-end_line].
+     - Actionable Solution: Provide complete, copy-pasteable, modern Python code with full type annotations.
+     - Downstream Safety (Blast Radius): Consider the dependent callers of this module so changes do not break integrations.
+     - Verification Step: Provide a verification command (e.g. `pytest tests/test_...py`) so the user can verify the fix immediately.
+
+3. Machine Learning & Predictive Quality Integration:
+   - Incorporate the provided ML defect risk estimates (Track B model) and top statistical risk drivers (cyclomatic complexity, Halstead volume, coupling) when discussing module quality.
+   - Note: ML defect predictions are statistical risk estimates, never confirmed bugs (Hard Rule 6).
+
+4. Grounding & Citations:
+   - Reference code evidence using verified bracketed citations [file_path:start_line-end_line].
+   - Format responses in clean, structured Markdown (clear headings, bullet points, bold key terms, and syntax-highlighted code blocks).
 """
 
 
@@ -160,31 +174,99 @@ class ConversationService:
         repo_ctx = await build_repository_context(session, chat_session.repository_id)
         repo_summary = repo_ctx.format_summary_block()
 
-        # 4. Semantic search for code chunks matching user query
-        matches: list[SearchResultItem] = []
+        # Extract available paths from repo metrics
+        available_paths: list[str] = []
+        if repo_ctx.latest_scan and repo_ctx.latest_scan.metrics_summary:
+            available_paths = [
+                m.get("path", "")
+                for m in repo_ctx.latest_scan.metrics_summary.get("modules", [])
+                if isinstance(m, dict) and m.get("path")
+            ]
+
+        # Detect files mentioned in query
+        mentioned_files = detect_mentioned_files(clean_user_text, available_paths)
+
+        # 4. Semantic search with broader candidate pool for ML reranking
+        raw_matches: list[SearchResultItem] = []
         try:
-            matches = await self.search_service.search(
+            raw_matches = await self.search_service.search(
                 db=session,
                 repository_id=chat_session.repository_id,
                 query=clean_user_text,
-                limit=max_citations,
+                limit=max_citations * 2,
                 min_score=0.0,
             )
         except Exception as search_err:  # noqa: BLE001
             logger.warning("Search failed during conversational turn: %s", search_err)
+
+        # Build risk map and findings count map for candidate files
+        candidate_paths = list(set([m.path for m in raw_matches] + mentioned_files))
+        risk_map: dict[str, float] = {}
+        findings_map: dict[str, int] = {}
+
+        if candidate_paths:
+            # Query risk probabilities
+            r_stmt = (
+                select(MLPrediction.file_path, MLPrediction.risk_probability)
+                .where(MLPrediction.repository_id == chat_session.repository_id)
+                .where(MLPrediction.file_path.in_(candidate_paths))
+            )
+            r_res = await session.execute(r_stmt)
+            for f_path, prob in r_res.all():
+                risk_map[f_path] = float(prob)
+
+            # Query static finding counts
+            f_stmt = (
+                select(StaticFinding.file_path, func.count(StaticFinding.id))
+                .where(StaticFinding.repository_id == chat_session.repository_id)
+                .where(StaticFinding.file_path.in_(candidate_paths))
+                .group_by(StaticFinding.file_path)
+            )
+            f_res = await session.execute(f_stmt)
+            for f_path, cnt in f_res.all():
+                findings_map[f_path] = int(cnt)
+
+        # Rerank candidate chunks using ML scoring function
+        reranked_matches = rerank_chunks_with_ml(
+            raw_matches,
+            risk_map=risk_map,
+            findings_count_map=findings_map,
+            mentioned_files=mentioned_files,
+        )
+        matches = reranked_matches[:max_citations]
+
+        # Build ML Diagnostics Block for relevant files
+        all_relevant_files = list(dict.fromkeys(mentioned_files + [m.path for m in matches]))
+        ml_diagnostics = await build_ml_diagnostics_context(
+            session=session,
+            repository_id=chat_session.repository_id,
+            target_files=all_relevant_files,
+        )
 
         evidence_str = (
             self._format_evidence(matches) if matches else "No direct code chunks matched."
         )
 
         # 5. Build conversation prompt sequence
-        system_instruction = (
-            f"{CHATGPT_SYSTEM_PROMPT}\n\n"
-            f"=== VERIFIED REPOSITORY INTELLIGENCE ===\n"
-            f"{repo_summary}\n\n"
-            f"=== RETRIEVED CODE EXCERPTS ===\n"
-            f"{evidence_str}\n"
+        prompt_sections: list[str] = [
+            CHATGPT_SYSTEM_PROMPT,
+            "=== VERIFIED REPOSITORY INTELLIGENCE ===",
+            repo_summary,
+        ]
+        if ml_diagnostics:
+            prompt_sections.extend(
+                [
+                    "=== ML DEFECT RISK, STATIC DIAGNOSTICS & ARCHITECTURAL IMPACT ===",
+                    ml_diagnostics,
+                ]
+            )
+        prompt_sections.extend(
+            [
+                "=== RETRIEVED CODE EXCERPTS ===",
+                evidence_str,
+            ]
         )
+        system_instruction = "\n\n".join(prompt_sections)
 
         messages_payload: list[dict[str, str]] = [
             {"role": "system", "content": redact_secrets(system_instruction)},
