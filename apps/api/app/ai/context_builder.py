@@ -80,9 +80,13 @@ class RepositoryContext:
                     entry = f"- `{path}` ({loc} LOC)"
                     if any(k in p_lower for k in ["router", "api", "endpoint", "view"]):
                         cat_api.append(entry)
-                    elif any(k in p_lower for k in ["service", "engine", "worker", "logic", "pipeline"]):
+                    elif any(
+                        k in p_lower for k in ["service", "engine", "worker", "logic", "pipeline"]
+                    ):
                         cat_services.append(entry)
-                    elif any(k in p_lower for k in ["model", "schema", "database", "db.", "alembic"]):
+                    elif any(
+                        k in p_lower for k in ["model", "schema", "database", "db.", "alembic"]
+                    ):
                         cat_data.append(entry)
                     elif any(k in p_lower for k in ["test", "fixture", "mock"]):
                         cat_tests.append(entry)
@@ -94,7 +98,9 @@ class RepositoryContext:
                 if cat_services:
                     lines.append("\n**Business Services & Logic:**\n" + "\n".join(cat_services))
                 if cat_data:
-                    lines.append("\n**Data Models, Schemas & Persistence:**\n" + "\n".join(cat_data))
+                    lines.append(
+                        "\n**Data Models, Schemas & Persistence:**\n" + "\n".join(cat_data)
+                    )
                 if cat_core:
                     lines.append("\n**Core Application & Configuration:**\n" + "\n".join(cat_core))
                 if cat_tests and len(cat_tests) <= 15:

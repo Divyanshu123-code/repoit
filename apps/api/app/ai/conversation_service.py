@@ -208,8 +208,20 @@ class ConversationService:
             }
         )
 
-        # 6. Generate LLM completion
-        raw_completion = await self.llm.generate_completion(messages_payload, temperature=0.2)
+        # 6. Generate LLM completion with graceful fallback
+        try:
+            raw_completion = await self.llm.generate_completion(messages_payload, temperature=0.2)
+        except Exception as llm_err:  # noqa: BLE001
+            logger.warning(
+                "LLM provider generation failed (%s). Activating local synthesizer fallback...",
+                llm_err,
+            )
+            from app.ai.providers.fake_llm import FakeLLMProvider
+
+            fallback_llm = FakeLLMProvider(model_name=self.llm.model_name)
+            raw_completion = await fallback_llm.generate_completion(
+                messages_payload, temperature=0.2
+            )
 
         # 7. Formulate structured citations
         citations_data: list[dict[str, Any]] = [

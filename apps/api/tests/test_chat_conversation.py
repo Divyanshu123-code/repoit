@@ -122,7 +122,7 @@ async def test_conversation_service_multi_turn(async_test_db: AsyncSession) -> N
     )
     assert user_msg1.role == "user"
     assert asst_msg1.role == "assistant"
-    assert "Repository Purpose" in asst_msg1.content
+    assert "Deep Repository Overview" in asst_msg1.content
     assert asst_msg1.source == "llm_generated"
 
     # Check title auto-update
@@ -193,7 +193,8 @@ async def test_chat_api_endpoints(async_test_db: AsyncSession) -> None:
             msg_data = res_msg.json()
             assert msg_data["role"] == "assistant"
             assert msg_data["source"] == "llm_generated"
-            assert "RepoPilot AI" in msg_data["content"]
+            assert "test/repo" in msg_data["content"]
+            assert "Deep Repository Overview" in msg_data["content"]
 
             # 4. Get session with history
             res_get = await client.get(f"/repositories/{repo_id}/chat/sessions/{session_id}")

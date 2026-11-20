@@ -171,7 +171,9 @@ class FakeLLMProvider(LLMProvider):
 
                 manifest_section = ""
                 if manifest_content:
-                    manifest_section = f"### 🏗️ File-by-File Architecture Breakdown\n\n{manifest_content}\n\n"
+                    manifest_section = (
+                        f"### 🏗️ File-by-File Architecture Breakdown\n\n{manifest_content}\n\n"
+                    )
 
                 flow_section = (
                     "### 🔄 Core Data & Request Lifecycle\n\n"
@@ -190,7 +192,9 @@ class FakeLLMProvider(LLMProvider):
                         f"- **Code Quality**: {quality_info}\n\n"
                     )
 
-                citations_note = f" (Key implementation references: {citation_str})" if citation_str else ""
+                citations_note = (
+                    f" (Key implementation references: {citation_str})" if citation_str else ""
+                )
 
                 return (
                     f"# 🚀 {repo_name} — Deep Repository Overview\n\n"
@@ -208,10 +212,14 @@ class FakeLLMProvider(LLMProvider):
 
             # 2. Specific file inquiry (e.g., "tell me about backend/models.py" or "what does slot_engine do?")
             file_match = re.search(r"([a-zA-Z0-9_\-\./]+\.py)", user_query)
-            if file_match or any(k in user_query for k in ["file", "module", "function", "class", "where is"]):
+            if file_match or any(
+                k in user_query for k in ["file", "module", "function", "class", "where is"]
+            ):
                 target_name = file_match.group(1) if file_match else ""
                 relevant_chunks = [
-                    m for m in full_prompt.split("--- Code Evidence ") if target_name and target_name in m
+                    m
+                    for m in full_prompt.split("--- Code Evidence ")
+                    if target_name and target_name in m
                 ]
                 if relevant_chunks or citation_str:
                     return (
