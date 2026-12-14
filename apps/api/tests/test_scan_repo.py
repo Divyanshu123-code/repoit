@@ -393,3 +393,38 @@ async def test_scan_pipeline_stores_code_chunks(
         "Expected code chunks in DB after scan, got 0. "
         "run_scan_pipeline must call SemanticSearchService.index_chunks()."
     )
+
+
+@pytest.mark.asyncio
+async def test_scan_extracts_non_python_files(fake_session: FakeAsyncSession) -> None:
+    """Verify repositories with JS/TS/HTML/Markdown files are extracted and not dropped."""
+    files = {
+        "package.json": '{\n  "name": "sample-web-app",\n  "version": "1.0.0"\n}\n',
+        "src/index.ts": "export function greet(name: string): string {\n  return `Hello, ${name}`;\n}\n",
+        "README.md": "# Sample Web App\n\nHelps contributors find good first issues.\n",
+    }
+    zip_bytes = create_sample_zip(files)
+
+    repo = Repository(
+        id=uuid.uuid4(),
+        source="upload",
+        full_name="test/non-python-repo",
+        status="registered",
+    )
+    fake_session.add(repo)
+
+    scan = await run_scan_pipeline(
+        session=fake_session,  # type: ignore[arg-type]
+        repo_id=repo.id,
+        zip_bytes=zip_bytes,
+    )
+
+    assert scan.status == "completed"
+    assert scan.file_count == 3
+    assert scan.total_lines > 0
+    assert scan.metrics_summary is not None
+    assert scan.metrics_summary["modules_count"] == 3
+    paths = {m["path"] for m in scan.metrics_summary["modules"]}
+    assert paths == {"package.json", "src/index.ts", "README.md"}
+    assert repo.status == "ready"
+

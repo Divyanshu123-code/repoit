@@ -3,6 +3,7 @@
 from app.ai.providers.base import EmbeddingProvider, LLMProvider
 from app.ai.providers.fake import FakeEmbeddingProvider
 from app.ai.providers.fake_llm import FakeLLMProvider
+from app.ai.providers.gemini_embedding import GeminiEmbeddingProvider
 from app.ai.providers.gemini_llm import GeminiLLMProvider
 from app.ai.providers.openai import OpenAIEmbeddingProvider
 from app.ai.providers.openai_llm import OpenAILLMProvider
@@ -29,6 +30,17 @@ def get_embedding_provider(
             base_url=app_settings.OPENAI_BASE_URL,
         )
 
+    if selected_type == "gemini":
+        if not app_settings.GEMINI_API_KEY:
+            raise ValueError(
+                "GEMINI_API_KEY environment variable is required when using the 'gemini' embedding provider."
+            )
+        return GeminiEmbeddingProvider(
+            api_key=app_settings.GEMINI_API_KEY,
+            model_name=app_settings.EMBEDDING_MODEL or "text-embedding-004",
+            dimension=app_settings.EMBEDDING_DIMENSION,
+        )
+
     if selected_type == "fake":
         return FakeEmbeddingProvider(
             dimension=app_settings.EMBEDDING_DIMENSION,
@@ -36,7 +48,7 @@ def get_embedding_provider(
         )
 
     raise ValueError(
-        f"Unsupported embedding provider: '{selected_type}'. Supported providers are: 'fake', 'openai'."
+        f"Unsupported embedding provider: '{selected_type}'. Supported providers are: 'fake', 'openai', 'gemini'."
     )
 
 

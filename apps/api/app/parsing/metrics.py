@@ -169,6 +169,34 @@ def extract_function_calls(code: str) -> dict[str, list[str]]:
 
 def compute_module_metrics(code: str, file_path: str = "module.py") -> ModuleMetrics:
     """Compute raw LOC, cyclomatic complexity, Halstead, MI, and calls for a single module."""
+    if not file_path.lower().endswith(".py"):
+        lines = code.splitlines()
+        loc = len(lines)
+        blank = sum(1 for ln in lines if not ln.strip())
+        sloc = max(0, loc - blank)
+        return ModuleMetrics(
+            file_path=file_path,
+            raw=RawMetrics(loc=loc, lloc=sloc, sloc=sloc, comments=0, multi=0, blank=blank),
+            cyclomatic_complexity=1,
+            average_complexity=1.0,
+            maintainability_index=100.0,
+            halstead=HalsteadMetrics(
+                h1=0,
+                h2=0,
+                n1=0,
+                n2=0,
+                vocabulary=0,
+                length=0,
+                calculated_length=0.0,
+                volume=0.0,
+                difficulty=0.0,
+                effort=0.0,
+                time=0.0,
+                bugs=0.0,
+            ),
+            functions={},
+        )
+
     # 1. Raw metrics via radon
     raw_res = r_raw.analyze(code)
     raw = RawMetrics(

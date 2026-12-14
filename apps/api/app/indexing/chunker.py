@@ -133,6 +133,9 @@ class CodeChunker:
         lines = code.splitlines(keepends=True)
         total_lines = len(lines)
 
+        if not file_path.lower().endswith(".py"):
+            return self._window_fallback_chunking(lines, file_path=file_path)
+
         # Parse symbols if not provided
         parsed = parsed_module or self.parser.parse_source(code, file_path=file_path)
         symbols = parsed.symbols

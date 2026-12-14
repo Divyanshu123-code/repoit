@@ -94,8 +94,10 @@ class GeminiLLMProvider(LLMProvider):
         system_instruction, contents = self._convert_messages(messages)
 
         url = f"{GEMINI_API_BASE}/{self._model_name}:generateContent"
-        params = {"key": self._api_key}
-        headers = {"Content-Type": "application/json"}
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self._api_key,
+        }
 
         payload: dict[str, Any] = {
             "contents": contents,
@@ -109,7 +111,6 @@ class GeminiLLMProvider(LLMProvider):
 
         response = await client.post(
             url,
-            params=params,
             headers=headers,
             json=payload,
             timeout=self._timeout_seconds,

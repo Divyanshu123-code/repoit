@@ -1,14 +1,20 @@
 import React, { useState, useEffect } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, Link, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { RepoSubNav } from "../components/RepoSubNav";
+import { CodeBlock } from "../components/CodeBlock";
+import { useToast } from "../components/ToastProvider";
 import {
   fetchRepository,
   fetchLatestScan,
   triggerScan,
   fetchFileDetail,
+  generateTestsForFile,
+  runGeneratedTest,
   Repository,
   Scan,
   FileDetailResponse,
+  GeneratedTestItem,
 } from "../api/client";
 
 const STAGES = [
@@ -207,13 +213,27 @@ export const RepoOverviewPage: React.FC = () => {
   const repoId = id || "";
   const queryClient = useQueryClient();
 
-  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const [selectedFile, setSelectedFile] = useState<string | null>(() => searchParams.get("file"));
   const [activeModalTab, setActiveModalTab] = useState<
     "purpose" | "data" | "bugs" | "fixes" | "code"
   >("purpose");
+
+  useEffect(() => {
+    const fileParam = searchParams.get("file");
+    if (fileParam) {
+      setSelectedFile(fileParam);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    setGeneratedTestResult(null);
+  }, [selectedFile]);
   const [fileFilterQuery, setFileFilterQuery] = useState("");
-  const [copiedCode, setCopiedCode] = useState(false);
   const [copiedFixIndex, setCopiedFixIndex] = useState<number | null>(null);
+  const [generatedTestResult, setGeneratedTestResult] = useState<GeneratedTestItem | null>(null);
+  const [isRunningTest, setIsRunningTest] = useState(false);
+  const { showToast } = useToast();
 
   // 1. Fetch Repository details
   const {
@@ -336,20 +356,77 @@ export const RepoOverviewPage: React.FC = () => {
     m.path.toLowerCase().includes(fileFilterQuery.toLowerCase().trim())
   );
 
-  const handleCopyCode = (code: string) => {
-    navigator.clipboard.writeText(code);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
-  };
-
   const handleCopyFix = (code: string, index: number) => {
     navigator.clipboard.writeText(code);
     setCopiedFixIndex(index);
     setTimeout(() => setCopiedFixIndex(null), 2000);
   };
 
+  const handleExportReport = () => {
+    if (!repository) return;
+    const modRows = (metrics?.modules || [])
+      .map(
+        (m) =>
+          `| \`${m.path}\` | ${m.loc} | ${m.sloc} | ${m.complexity} | ${m.maintainability_index} | ${m.functions_count} |`
+      )
+      .join("\n");
+
+    const md = [
+      `# RepoPilot AI — Codebase Audit Report`,
+      ``,
+      `- **Repository:** ${repository.full_name}`,
+      `- **Branch:** ${repository.default_branch}`,
+      `- **Status:** ${repository.status}`,
+      `- **Generated:** ${new Date().toISOString()}`,
+      ``,
+      `## Summary Metrics`,
+      `- **Total Files:** ${metrics?.modules_count ?? 0}`,
+      `- **Total LOC:** ${metrics?.total_loc ?? 0}`,
+      `- **Total SLOC:** ${metrics?.total_sloc ?? 0}`,
+      `- **Avg Cyclomatic Complexity:** ${metrics?.avg_complexity ?? 0}`,
+      `- **Avg Maintainability Index:** ${metrics?.avg_maintainability_index ?? 0}`,
+      ``,
+      `## Analyzed Files`,
+      `| File | LOC | SLOC | Complexity | MI Score | Functions |`,
+      `| :--- | ---: | ---: | ---: | ---: | ---: |`,
+      modRows || "| (No files indexed) | 0 | 0 | 0 | 0 | 0 |",
+      ``,
+    ].join("\n");
+
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${repository.full_name.replace("/", "-")}-audit-report.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("Audit report downloaded (.md)", "success");
+  };
+
+  const handleGenerateAndRunTest = async () => {
+    if (!selectedFile) return;
+    setIsRunningTest(true);
+    try {
+      const gen = await generateTestsForFile(repoId, selectedFile);
+      setGeneratedTestResult(gen);
+      try {
+        const ran = await runGeneratedTest(repoId, gen.id);
+        setGeneratedTestResult(ran);
+        showToast(`Sandbox test finished: ${ran.status.toUpperCase()}`, ran.status === "passed" ? "success" : "info");
+      } catch {
+        showToast("Test generated (Docker sandbox unavailable locally)", "info");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Test generation failed", "error");
+    } finally {
+      setIsRunningTest(false);
+    }
+  };
+
   return (
-    <div style={{ maxWidth: "1150px", margin: "2rem auto", padding: "0 1.5rem" }}>
+    <>
+      <RepoSubNav repoId={repository.id} repoName={repository.full_name} />
+      <div style={{ maxWidth: "1150px", margin: "1.5rem auto 2.5rem", padding: "0 1.5rem" }}>
       {/* Breadcrumb & Navigation */}
       <div style={{ marginBottom: "1rem" }}>
         <Link to="/" style={{ color: "#2563eb", textDecoration: "none", fontSize: "0.9rem", fontWeight: 500 }}>
@@ -469,7 +546,7 @@ export const RepoOverviewPage: React.FC = () => {
               boxShadow: "0 1px 2px rgba(37, 99, 235, 0.2)",
             }}
           >
-            <span>💬 Ask AI Assistant (ChatGPT for Repo)</span>
+            <span>💬 Ask AI Assistant</span>
           </Link>
           <Link
             to={`/repositories/${repository.id}/graph`}
@@ -507,6 +584,21 @@ export const RepoOverviewPage: React.FC = () => {
           >
             <span>🎯 Defect Risk</span>
           </Link>
+          <button
+            onClick={handleExportReport}
+            style={{
+              backgroundColor: "#f8fafc",
+              color: "#334155",
+              border: "1px solid #cbd5e1",
+              padding: "0.65rem 1.1rem",
+              borderRadius: "6px",
+              fontWeight: 600,
+              fontSize: "0.9rem",
+              cursor: "pointer",
+            }}
+          >
+            📥 Export Report
+          </button>
           <button
             onClick={() => scanMutation.mutate()}
             disabled={isScanning || scanMutation.isPending}
@@ -556,7 +648,7 @@ export const RepoOverviewPage: React.FC = () => {
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
               <h2 style={{ fontSize: "1.2rem", fontWeight: 700, margin: 0, color: "#0f172a" }}>
-                Analyzed Python Files
+                Analyzed Repository Files
               </h2>
               <span
                 style={{
@@ -1704,87 +1796,55 @@ export const RepoOverviewPage: React.FC = () => {
                     </div>
                   )}
 
-                  {/* TAB 5: Code Viewer with Line Numbers */}
+                  {/* TAB 5: Syntax-Highlighted Code Viewer with Line Numbers & Copy */}
                   {activeModalTab === "code" && (
+                    <CodeBlock
+                      code={fileDetail.content}
+                      language={selectedFile?.split(".").pop() || "code"}
+                      showLineNumbers
+                      maxHeight="500px"
+                    />
+                  )}
+
+                  {generatedTestResult && (
                     <div
                       style={{
-                        backgroundColor: "#0f172a",
+                        marginTop: "1rem",
+                        padding: "1rem",
                         borderRadius: "8px",
-                        overflow: "hidden",
-                        border: "1px solid #1e293b",
+                        border: "1px solid var(--border-strong)",
+                        backgroundColor: "var(--surface-muted)",
                       }}
                     >
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          padding: "0.6rem 1rem",
-                          backgroundColor: "#1e293b",
-                          borderBottom: "1px solid #334155",
-                        }}
-                      >
-                        <span style={{ fontSize: "0.8rem", color: "#94a3b8", fontFamily: "monospace" }}>
-                          {selectedFile} • {fileDetail.loc} lines
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
+                        <strong style={{ fontSize: "0.9rem", color: "var(--text-primary)" }}>
+                          🧪 Generated Pytest: {generatedTestResult.test_name}
+                        </strong>
+                        <span
+                          style={{
+                            fontSize: "0.72rem",
+                            fontWeight: 700,
+                            textTransform: "uppercase",
+                            padding: "0.2rem 0.55rem",
+                            borderRadius: "9999px",
+                            backgroundColor:
+                              generatedTestResult.status === "passed"
+                                ? "#dcfce7"
+                                : generatedTestResult.status === "failed"
+                                ? "#fee2e2"
+                                : "#fef3c7",
+                            color:
+                              generatedTestResult.status === "passed"
+                                ? "#166534"
+                                : generatedTestResult.status === "failed"
+                                ? "#991b1b"
+                                : "#92400e",
+                          }}
+                        >
+                          {generatedTestResult.status}
                         </span>
-                        <button
-                          onClick={() => handleCopyCode(fileDetail.content)}
-                          style={{
-                            backgroundColor: "#334155",
-                            color: "#ffffff",
-                            border: "none",
-                            padding: "0.25rem 0.65rem",
-                            borderRadius: "4px",
-                            fontSize: "0.75rem",
-                            cursor: "pointer",
-                            fontWeight: 600,
-                          }}
-                        >
-                          {copiedCode ? "✓ Copied Entire File!" : "Copy Code"}
-                        </button>
                       </div>
-
-                      <div
-                        style={{
-                          padding: "1rem",
-                          maxHeight: "500px",
-                          overflowY: "auto",
-                          fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                          fontSize: "0.85rem",
-                          lineHeight: "1.6",
-                          color: "#f8fafc",
-                          display: "flex",
-                        }}
-                      >
-                        {/* Line Numbers */}
-                        <div
-                          style={{
-                            paddingRight: "1rem",
-                            borderRight: "1px solid #334155",
-                            color: "#64748b",
-                            textAlign: "right",
-                            userSelect: "none",
-                            minWidth: "2.5rem",
-                          }}
-                        >
-                          {fileDetail.content.split("\n").map((_, i) => (
-                            <div key={i}>{i + 1}</div>
-                          ))}
-                        </div>
-
-                        {/* Code Content */}
-                        <pre
-                          style={{
-                            margin: 0,
-                            paddingLeft: "1rem",
-                            overflowX: "auto",
-                            flex: 1,
-                            whiteSpace: "pre",
-                          }}
-                        >
-                          {fileDetail.content}
-                        </pre>
-                      </div>
+                      <CodeBlock code={generatedTestResult.test_code} language="python" maxHeight="240px" />
                     </div>
                   )}
                 </>
@@ -1802,8 +1862,29 @@ export const RepoOverviewPage: React.FC = () => {
                 backgroundColor: "#ffffff",
               }}
             >
-              <div style={{ fontSize: "0.82rem", color: "#64748b" }}>
-                Press <code style={{ backgroundColor: "#f1f5f9", padding: "0.1rem 0.3rem", borderRadius: "3px" }}>Esc</code> to close
+              <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                <span style={{ fontSize: "0.82rem", color: "#64748b" }}>
+                  Press <code style={{ backgroundColor: "#f1f5f9", padding: "0.1rem 0.3rem", borderRadius: "3px" }}>Esc</code> to close
+                </span>
+                {selectedFile?.toLowerCase().endsWith(".py") && (
+                  <button
+                    type="button"
+                    onClick={handleGenerateAndRunTest}
+                    disabled={isRunningTest}
+                    style={{
+                      backgroundColor: "#eff6ff",
+                      color: "#1d4ed8",
+                      border: "1px solid #bfdbfe",
+                      padding: "0.4rem 0.85rem",
+                      borderRadius: "6px",
+                      fontSize: "0.82rem",
+                      fontWeight: 600,
+                      cursor: isRunningTest ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    {isRunningTest ? "Generating & Running..." : "🧪 Generate & Run Pytest"}
+                  </button>
+                )}
               </div>
               <button
                 onClick={() => setSelectedFile(null)}
@@ -1824,6 +1905,7 @@ export const RepoOverviewPage: React.FC = () => {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 };

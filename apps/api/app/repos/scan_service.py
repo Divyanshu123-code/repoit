@@ -139,7 +139,37 @@ async def run_scan_pipeline(
             if mock_kill_stage == "filtering":
                 raise asyncio.CancelledError("Simulated SIGTERM/kill mid-scan at filtering")
 
-            file_filter = RepoFileFilter(allowed_extensions={".py"})
+            supported_extensions = {
+                ".py",
+                ".js",
+                ".jsx",
+                ".ts",
+                ".tsx",
+                ".mjs",
+                ".cjs",
+                ".html",
+                ".css",
+                ".scss",
+                ".json",
+                ".yml",
+                ".yaml",
+                ".md",
+                ".toml",
+                ".sql",
+                ".sh",
+                ".java",
+                ".go",
+                ".rs",
+                ".c",
+                ".cpp",
+                ".h",
+                ".hpp",
+                ".rb",
+                ".php",
+                ".swift",
+                ".kt",
+            }
+            file_filter = RepoFileFilter(allowed_extensions=supported_extensions)
             filter_summary: RepoFilterSummary = file_filter.filter_repository(fetched.path)
 
             stage_progress["filtering"]["completed_at"] = datetime.now(UTC).isoformat()
@@ -170,12 +200,44 @@ async def run_scan_pipeline(
                 except OSError:
                     continue
 
-                parsed = parser.parse_source(code_str, file_path=rel_file)
-                parsed_modules_code[rel_file.as_posix()] = code_str
-                parsed_modules_imports[rel_file.as_posix()] = [imp.module for imp in parsed.imports]
-                parsed_ast_imports[rel_file.as_posix()] = parsed.imports
-                total_symbols_count += len(parsed.symbols)
-                total_lines_count += parsed.total_lines
+                rel_posix = rel_file.as_posix()
+                parsed_modules_code[rel_posix] = code_str
+
+                if rel_file.suffix.lower() == ".py":
+                    parsed = parser.parse_source(code_str, file_path=rel_file)
+                    parsed_modules_imports[rel_posix] = [imp.module for imp in parsed.imports]
+                    parsed_ast_imports[rel_posix] = parsed.imports
+                    total_symbols_count += len(parsed.symbols)
+                    total_lines_count += parsed.total_lines
+                elif rel_file.suffix.lower() in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}:
+                    import re
+
+                    from app.parsing.models import ImportStatement
+
+                    js_imports: list[ImportStatement] = []
+                    js_import_names: list[str] = []
+                    import_re = re.compile(
+                        r"""(?:import\s+(?:[\s\S]*?\s+from\s+)?|require\s*\(\s*)['"]([^'"]+)['"]"""
+                    )
+                    for line_idx, line_txt in enumerate(code_str.splitlines(), start=1):
+                        for m in import_re.finditer(line_txt):
+                            mod = m.group(1)
+                            js_import_names.append(mod)
+                            js_imports.append(
+                                ImportStatement(
+                                    module=mod,
+                                    is_from_import=True,
+                                    start_line=line_idx,
+                                    end_line=line_idx,
+                                    raw_statement=line_txt.strip(),
+                                )
+                            )
+                    parsed_modules_imports[rel_posix] = js_import_names
+                    parsed_ast_imports[rel_posix] = js_imports
+                    total_lines_count += len(code_str.splitlines())
+                else:
+                    parsed_modules_imports[rel_posix] = []
+                    total_lines_count += len(code_str.splitlines())
 
             stage_progress["parsing"]["completed_at"] = datetime.now(UTC).isoformat()
             stage_progress["parsing"]["parsed_files"] = len(parsed_modules_code)
@@ -272,10 +334,13 @@ async def run_scan_pipeline(
                 from app.ml.inference_service import get_inference_service
 
                 ml_service = get_inference_service()
+                python_modules_code = {
+                    k: v for k, v in parsed_modules_code.items() if k.lower().endswith(".py")
+                }
                 await ml_service.predict_and_store_for_modules(
                     session=session,
                     repository_id=repo_id,
-                    modules_code=parsed_modules_code,
+                    modules_code=python_modules_code,
                     scan_id=scan.id,
                 )
             except Exception as ml_err:  # noqa: BLE001

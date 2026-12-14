@@ -181,3 +181,42 @@ async def get_repository_by_id(
     stmt = select(Repository).where(Repository.id == repo_uuid)
     result = await session.execute(stmt)
     return result.scalar_one_or_none()
+
+
+async def delete_repository(
+    session: AsyncSession,
+    repo_id: uuid.UUID,
+) -> bool:
+    """Delete a repository and all associated scan, chunk, graph, ML, static, chat, and test records."""
+    from sqlalchemy import delete as sql_delete
+
+    from app.chat.models import ChatMessage, ChatSession
+    from app.graph.models import DependencyEdge
+    from app.indexing.models import CodeChunkRecord
+    from app.ml.models import MLPrediction
+    from app.repos.models import RepositoryScan
+    from app.static.models import StaticFinding
+    from app.tests_gen.models import GeneratedTest
+
+    repo = await get_repository_by_id(session, repo_id)
+    if repo is None:
+        return False
+
+    # Delete chat messages via session ids first
+    sess_ids_res = await session.execute(
+        select(ChatSession.id).where(ChatSession.repository_id == repo_id)
+    )
+    sess_ids = [r[0] for r in sess_ids_res.all()]
+    if sess_ids:
+        await session.execute(sql_delete(ChatMessage).where(ChatMessage.session_id.in_(sess_ids)))
+
+    await session.execute(sql_delete(ChatSession).where(ChatSession.repository_id == repo_id))
+    await session.execute(sql_delete(GeneratedTest).where(GeneratedTest.repository_id == repo_id))
+    await session.execute(sql_delete(DependencyEdge).where(DependencyEdge.repository_id == repo_id))
+    await session.execute(sql_delete(StaticFinding).where(StaticFinding.repository_id == repo_id))
+    await session.execute(sql_delete(MLPrediction).where(MLPrediction.repository_id == repo_id))
+    await session.execute(sql_delete(CodeChunkRecord).where(CodeChunkRecord.repository_id == repo_id))
+    await session.execute(sql_delete(RepositoryScan).where(RepositoryScan.repository_id == repo_id))
+    await session.delete(repo)
+    await session.commit()
+    return True

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { RepoSubNav } from "../components/RepoSubNav";
 import {
   fetchRepository,
   fetchDefectRisk,
@@ -42,7 +43,9 @@ export function DefectRiskPage(): React.ReactElement {
   const summary = riskData?.summary;
 
   return (
-    <div style={{ maxWidth: "1200px", margin: "0 auto", padding: "24px 16px" }}>
+    <>
+      {id && <RepoSubNav repoId={id} repoName={repo?.full_name} />}
+      <div style={{ maxWidth: "1200px", margin: "0 auto", padding: "24px 16px" }}>
       {/* Breadcrumb Navigation */}
       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "16px", fontSize: "14px", color: "#64748b" }}>
         <Link to="/" style={{ color: "#3b82f6", textDecoration: "none" }}>Repositories</Link>
@@ -204,6 +207,29 @@ export function DefectRiskPage(): React.ReactElement {
         </div>
       </div>
 
+      {/* Risk Distribution Bar */}
+      {summary && summary.total_modules > 0 && (
+        <div
+          className="rp-card"
+          style={{
+            padding: "14px 18px",
+            marginBottom: "20px",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", fontSize: "12px", fontWeight: 600, color: "var(--text-secondary)" }}>
+            <span>Repository Risk Distribution</span>
+            <span>
+              High {((summary.high_risk_count / summary.total_modules) * 100).toFixed(0)}% · Medium {((summary.medium_risk_count / summary.total_modules) * 100).toFixed(0)}% · Low {((summary.low_risk_count / summary.total_modules) * 100).toFixed(0)}%
+            </span>
+          </div>
+          <div style={{ display: "flex", height: "10px", borderRadius: "9999px", overflow: "hidden", backgroundColor: "var(--surface-muted)" }}>
+            <div style={{ width: `${(summary.high_risk_count / summary.total_modules) * 100}%`, backgroundColor: "#ef4444" }} />
+            <div style={{ width: `${(summary.medium_risk_count / summary.total_modules) * 100}%`, backgroundColor: "#f97316" }} />
+            <div style={{ width: `${(summary.low_risk_count / summary.total_modules) * 100}%`, backgroundColor: "#22c55e" }} />
+          </div>
+        </div>
+      )}
+
       {/* Filter Tabs */}
       <div style={{ display: "flex", gap: "8px", marginBottom: "16px" }}>
         {(["all", "high", "medium", "low"] as const).map((band) => (
@@ -229,7 +255,11 @@ export function DefectRiskPage(): React.ReactElement {
 
       {/* Predictions Table / Cards */}
       {riskQuery.isLoading ? (
-        <div style={{ padding: "40px", textAlign: "center", color: "#64748b" }}>Loading defect predictions...</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+          {[1, 2, 3].map((idx) => (
+            <div key={idx} className="rp-skeleton" style={{ height: "96px", width: "100%" }} />
+          ))}
+        </div>
       ) : riskData?.predictions.length === 0 ? (
         <div style={{ padding: "40px", textAlign: "center", backgroundColor: "#ffffff", borderRadius: "8px", border: "1px dashed #cbd5e1" }}>
           <p style={{ color: "#64748b", margin: "0 0 16px 0" }}>
@@ -312,27 +342,43 @@ export function DefectRiskPage(): React.ReactElement {
 
                 {/* Top Contributing Features from SHAP */}
                 {item.top_features && item.top_features.length > 0 && (
-                  <div>
-                    <span style={{ fontSize: "12px", fontWeight: 600, color: "#64748b", textTransform: "uppercase" }}>
-                      Top Feature Drivers (SHAP):
+                  <div style={{ marginTop: "8px" }}>
+                    <span style={{ fontSize: "11px", fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                      Top Feature Drivers (SHAP Attribution):
                     </span>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
-                      {item.top_features.map((feat) => (
-                        <span
-                          key={feat.feature}
-                          title={feat.description}
-                          style={{
-                            backgroundColor: "#f8fafc",
-                            border: "1px solid #e2e8f0",
-                            borderRadius: "4px",
-                            padding: "2px 8px",
-                            fontSize: "12px",
-                            color: "#334155",
-                          }}
-                        >
-                          <strong>{feat.feature}</strong>: {feat.value}
-                        </span>
-                      ))}
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "8px", marginTop: "8px" }}>
+                      {item.top_features.map((feat) => {
+                        const maxVal = Math.max(1, ...item.top_features.map((f) => Math.abs(f.value)));
+                        const barWidth = Math.min(100, Math.max(12, (Math.abs(feat.value) / maxVal) * 100));
+                        const barColor = isHigh ? "#ef4444" : isMedium ? "#f97316" : "#10b981";
+                        return (
+                          <div
+                            key={feat.feature}
+                            title={feat.description}
+                            style={{
+                              backgroundColor: "var(--surface-muted)",
+                              border: "1px solid var(--border)",
+                              borderRadius: "6px",
+                              padding: "6px 10px",
+                              fontSize: "12px",
+                            }}
+                          >
+                            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px" }}>
+                              <strong className="font-mono" style={{ color: "var(--text-primary)" }}>{feat.feature}</strong>
+                              <span style={{ color: "var(--text-secondary)", fontWeight: 600 }}>{feat.value}</span>
+                            </div>
+                            <div style={{ height: "4px", borderRadius: "9999px", backgroundColor: "var(--border)", overflow: "hidden" }}>
+                              <div
+                                style={{
+                                  width: `${barWidth}%`,
+                                  height: "100%",
+                                  backgroundColor: barColor,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -341,7 +387,8 @@ export function DefectRiskPage(): React.ReactElement {
           })}
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }
 

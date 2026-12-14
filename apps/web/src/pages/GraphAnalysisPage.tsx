@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { RepoSubNav } from "../components/RepoSubNav";
+import { DependencyGraphSvg } from "../components/DependencyGraphSvg";
 import {
   fetchRepository,
   fetchRepositoryGraph,
@@ -116,7 +118,9 @@ export const GraphAnalysisPage: React.FC = () => {
   };
 
   return (
-    <div style={{ maxWidth: "1280px", margin: "0 auto", padding: "2rem 1.5rem" }}>
+    <>
+      <RepoSubNav repoId={repo.id} repoName={repo.full_name} />
+      <div style={{ maxWidth: "1280px", margin: "0 auto", padding: "1.5rem 1.5rem" }}>
       {/* Breadcrumb */}
       <div style={{ marginBottom: "1rem" }}>
         <Link
@@ -351,6 +355,29 @@ export const GraphAnalysisPage: React.FC = () => {
                 </div>
               </div>
             </div>
+          )}
+
+          {graphData && (
+            <DependencyGraphSvg
+              nodes={graphData.nodes}
+              edges={graphData.edges}
+              selectedNode={selectedNode}
+              directImpacted={
+                new Set(
+                  (impactData?.affected_files || [])
+                    .filter((f) => f.depth === 1)
+                    .map((f) => f.file_path)
+                )
+              }
+              transitiveImpacted={
+                new Set(
+                  (impactData?.affected_files || [])
+                    .filter((f) => f.depth >= 2)
+                    .map((f) => f.file_path)
+                )
+              }
+              onSelectNode={(filePath) => setSelectedNode(filePath)}
+            />
           )}
 
           {/* Interactive Split View: Left (Node Selection) | Right (Impact Blast Radius) */}
@@ -1013,6 +1040,7 @@ export const GraphAnalysisPage: React.FC = () => {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 };

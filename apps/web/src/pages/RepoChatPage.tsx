@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useParams, Link, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { RepoSubNav } from "../components/RepoSubNav";
+import { CodeBlock } from "../components/CodeBlock";
 import {
   fetchRepository,
   createChatSession,
@@ -28,38 +30,11 @@ const MarkdownContent: React.FC<{ content: string }> = ({ content }) => {
     if (line.trim().startsWith("```")) {
       if (inCodeBlock) {
         renderedElements.push(
-          <div
+          <CodeBlock
             key={`code-${index}`}
-            style={{
-              backgroundColor: "#0f172a",
-              color: "#e2e8f0",
-              borderRadius: "6px",
-              padding: "0.85rem 1rem",
-              margin: "0.6rem 0",
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-              fontSize: "0.85rem",
-              overflowX: "auto",
-              border: "1px solid #1e293b",
-            }}
-          >
-            {codeBlockLang && (
-              <div
-                style={{
-                  fontSize: "0.7rem",
-                  color: "#94a3b8",
-                  textTransform: "uppercase",
-                  marginBottom: "0.4rem",
-                  borderBottom: "1px solid #334155",
-                  paddingBottom: "0.2rem",
-                }}
-              >
-                {codeBlockLang}
-              </div>
-            )}
-            <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>
-              {codeBlockLines.join("\n")}
-            </pre>
-          </div>
+            code={codeBlockLines.join("\n")}
+            language={codeBlockLang || "code"}
+          />
         );
         codeBlockLines = [];
         inCodeBlock = false;
@@ -373,7 +348,9 @@ export const RepoChatPage: React.FC = () => {
   };
 
   return (
-    <div style={{ maxWidth: "1280px", margin: "1.5rem auto", padding: "0 1.5rem", fontFamily: "system-ui, -apple-system, sans-serif" }}>
+    <>
+      {id && <RepoSubNav repoId={id} repoName={repo?.full_name} />}
+      <div style={{ maxWidth: "1280px", margin: "1.25rem auto", padding: "0 1.5rem" }}>
       {/* Top Header */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.2rem" }}>
         <div>
@@ -397,7 +374,7 @@ export const RepoChatPage: React.FC = () => {
                 borderRadius: "12px",
               }}
             >
-              ChatGPT for GitHub Repos
+              AI Codebase Assistant
             </span>
           </div>
           <p style={{ margin: "0.2rem 0 0 0", color: "#64748b", fontSize: "0.9rem" }}>
@@ -912,6 +889,7 @@ export const RepoChatPage: React.FC = () => {
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 };

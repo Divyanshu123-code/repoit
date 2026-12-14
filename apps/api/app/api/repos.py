@@ -26,6 +26,7 @@ from app.repos.schemas import (
 from app.repos.service import (
     InvalidRepoURLError,
     InvalidUploadError,
+    delete_repository,
     get_repository_by_id,
     list_repositories,
     register_github_repository,
@@ -287,3 +288,27 @@ async def get_file_detail(
         risk_prediction=result.risk_prediction,
         source=result.source,
     )
+
+
+@router.delete(
+    "/{repo_id}",
+    status_code=status.HTTP_200_OK,
+    summary="Delete a repository and all its indexed artifacts",
+)
+async def delete_repo_endpoint(
+    repo_id: uuid.UUID,
+    session: DatabaseSession = None,  # type: ignore[assignment]
+) -> dict[str, str]:
+    """Permanently delete a repository and its scans, chunks, findings, and predictions."""
+    deleted = await delete_repository(session, repo_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "error": {
+                    "code": "REPOSITORY_NOT_FOUND",
+                    "message": f"Repository '{repo_id}' not found.",
+                }
+            },
+        )
+    return {"status": "deleted", "repository_id": str(repo_id)}

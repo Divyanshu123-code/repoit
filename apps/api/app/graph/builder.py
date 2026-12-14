@@ -11,6 +11,7 @@ Enforces:
 """
 
 import logging
+import posixpath
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
@@ -109,6 +110,27 @@ def resolve_import_to_file(
 
     norm_source = source_file.replace("\\", "/").lstrip("/")
     source_parent = PurePosixPath(norm_source).parent
+
+    # 0. Handle JS/TS relative imports (e.g. './utils', '../api/client')
+    is_js_ts = norm_source.lower().endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"))
+    if is_js_ts and imported_module.startswith(("./", "../")):
+        resolved_base = posixpath.normpath((source_parent / imported_module).as_posix()).lstrip("./")
+        js_candidates = [
+            resolved_base,
+            f"{resolved_base}.ts",
+            f"{resolved_base}.tsx",
+            f"{resolved_base}.js",
+            f"{resolved_base}.jsx",
+            f"{resolved_base}.mjs",
+            f"{resolved_base}/index.ts",
+            f"{resolved_base}/index.tsx",
+            f"{resolved_base}/index.js",
+            f"{resolved_base}/index.jsx",
+        ]
+        for cand in js_candidates:
+            if cand in known_files:
+                return cand
+        return None
 
     # 1. Handle relative imports starting with '.'
     if imported_module.startswith("."):

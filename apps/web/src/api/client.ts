@@ -489,7 +489,7 @@ export async function triggerRebuildGraph(
 }
 
 // ---------------------------------------------------------------------------
-// Multi-turn Conversational Chat API (ChatGPT for GitHub Repos)
+// Multi-turn Conversational Chat API
 // ---------------------------------------------------------------------------
 
 export interface ChatMessageItem {
@@ -653,5 +653,62 @@ export async function fetchFileDetail(
     );
   }
   return response.json() as Promise<FileDetailResponse>;
+}
+
+export async function deleteRepository(repoId: string): Promise<{ status: string; repository_id: string }> {
+  const response = await fetch(`${API_BASE_URL}/repositories/${repoId}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.detail?.error?.message || err.detail || `Failed to delete repository (HTTP ${response.status})`);
+  }
+  return response.json() as Promise<{ status: string; repository_id: string }>;
+}
+
+export interface GeneratedTestItem {
+  id: string;
+  repository_id: string;
+  target_file: string;
+  target_symbol: string | null;
+  test_name: string;
+  test_code: string;
+  test_file_path: string;
+  status: "unvalidated" | "passed" | "failed" | "error";
+  error_message: string | null;
+  execution_output: string | null;
+  execution_duration_ms: number | null;
+  source: "llm_generated";
+  model_version: string;
+}
+
+export async function generateTestsForFile(
+  repoId: string,
+  targetFile: string
+): Promise<GeneratedTestItem> {
+  const response = await fetch(`${API_BASE_URL}/repositories/${repoId}/tests/generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target_file: targetFile, test_type: "unit" }),
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.detail?.error?.message || err.detail || `Failed to generate test (HTTP ${response.status})`);
+  }
+  return response.json() as Promise<GeneratedTestItem>;
+}
+
+export async function runGeneratedTest(
+  repoId: string,
+  testId: string
+): Promise<GeneratedTestItem> {
+  const response = await fetch(`${API_BASE_URL}/repositories/${repoId}/tests/${testId}/run`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.detail?.error?.message || err.detail || `Failed to run test (HTTP ${response.status})`);
+  }
+  return response.json() as Promise<GeneratedTestItem>;
 }
 
