@@ -3,9 +3,8 @@ services:
     name: repopilot-api
     runtime: python
     plan: free
-    rootDir: apps/api
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    buildCommand: pip install -r apps/api/requirements.txt
+    startCommand: PYTHONPATH=. uvicorn app.main:app --app-dir apps/api --host 0.0.0.0 --port $PORT
     healthCheckPath: /healthz
     envVars:
       - key: PYTHON_VERSION
